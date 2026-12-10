@@ -96,8 +96,9 @@ private:
     const karto::LocalizedRangeScanVector& scans, double resolution);
 
   // Filter scans to the base session and compute their occupancy-grid
-  // footprint (ComputeDimensions).  Returns false when no base scans are
-  // present, in which case width/height/offset are not set.
+  // footprint (ComputeDimensions), grown by whole cells to cover every remap
+  // polygon.  Returns false when no base scans are present, in which case
+  // width/height/offset are not set.
   bool computeBaseFootprint(
     const karto::LocalizedRangeScanVector& scans, double resolution,
     kt_int32s& width, kt_int32s& height,
