@@ -21,6 +21,7 @@
 #include "slam_toolbox/slam_mapper.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 
 namespace mapper_utils
@@ -86,7 +87,7 @@ bool SMapper::computeBaseFootprint(
   // across remap cycles and break the "remap output slots into the old PGM
   // pixel-for-pixel" guarantee.  Locking to the base session keeps the
   // footprint and origin identical no matter how many times the user has
-  // remapped.
+  // remapped — unless a remap polygon reaches past it (see below).
   //
   // Karto's own grid-building path tolerates null entries in the scan
   // vector (see CreateFromScans / ComputeDimensions in Karto.h), so guard
@@ -108,6 +109,47 @@ bool SMapper::computeBaseFootprint(
   if (base_scans.empty()) return false;
 
   karto::OccupancyGrid::ComputeDimensions(base_scans, resolution, width, height, offset);
+
+  // Grow the footprint so every remap polygon (historical and active) fits:
+  // a polygon drawn past the map edge extends the map instead of being
+  // clipped.  Growth is whole cells away from the base offset, so the old map
+  // stays pixel-aligned (it only shifts by whole pixels in the PGM) and the
+  // map frame does not move.  Polygons inside the base footprint change
+  // nothing.  Historical polygons come from the .labels sidecar, so the grown
+  // footprint is reproduced exactly when the next session loads this map.
+  kt_double min_x = offset.GetX(), min_y = offset.GetY();
+  kt_double max_x = min_x, max_y = min_y;
+  for (const auto& [sid, polygons] : remapping_state_.getAllSessionPolygons())
+  {
+    for (const auto& polygon : polygons)
+    {
+      for (const auto& v : polygon)
+      {
+        min_x = std::min(min_x, v.GetX());
+        min_y = std::min(min_y, v.GetY());
+        max_x = std::max(max_x, v.GetX());
+        max_y = std::max(max_y, v.GetY());
+      }
+    }
+  }
+
+  // Pixel-drawn vertices sit exactly on cell boundaries; kEps keeps float
+  // noise from adding a spurious extra row/column.
+  constexpr kt_double kEps = 1e-6;
+  const auto cellsBelow = [&](kt_double lo, kt_double origin) {
+    return std::max<kt_int32s>(0, static_cast<kt_int32s>(std::ceil((origin - lo) / resolution - kEps)));
+  };
+  // fillSimplePolygon paints up to floor(max grid coord), so the grid needs
+  // floor(...) + 1 cells to hold the topmost / rightmost polygon cell.
+  const auto cellsUpTo = [&](kt_double hi, kt_double origin) {
+    return static_cast<kt_int32s>(std::floor((hi - origin) / resolution + kEps)) + 1;
+  };
+  const kt_int32s grow_left = cellsBelow(min_x, offset.GetX());
+  const kt_int32s grow_down = cellsBelow(min_y, offset.GetY());
+  width = grow_left + std::max(width, cellsUpTo(max_x, offset.GetX()));
+  height = grow_down + std::max(height, cellsUpTo(max_y, offset.GetY()));
+  offset = karto::Vector2<kt_double>(offset.GetX() - grow_left * resolution,
+                                     offset.GetY() - grow_down * resolution);
   return true;
 }
 

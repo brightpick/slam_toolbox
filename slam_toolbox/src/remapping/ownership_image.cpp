@@ -72,10 +72,9 @@ void OwnershipImage::build(
   // NOTE: cells at NEGATIVE grid coords (i.e. polygon vertices below
   // target_offset) are clipped — they fall outside this width/height
   // sizing and read as kBaseSessionId via sessionAt's bounds check.  By
-  // design this matches buildRemapGrid's footprint-locking: the rendered
-  // OccupancyGrid is itself sized to base_scans starting at target_offset
-  // so it has no negative-index cells either, and any polygon claim below
-  // target_offset would not be drawn into anyway.  If the ownership image
+  // design this matches buildRemapGrid's footprint: SMapper grows it to
+  // cover every polygon, so no polygon vertex lies below target_offset
+  // and nothing is clipped in practice.  If the ownership image
   // is ever consumed by a grid that does NOT share target_offset, this
   // assumption breaks and the build needs to be reworked to take a
   // separate own-origin offset.
