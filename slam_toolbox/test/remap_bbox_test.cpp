@@ -724,6 +724,61 @@ TEST_F(RemapBboxSMapperTest, TwoSessions_IndependentRegions_NoOverlap)
   EXPECT_EQ(cellAt(grid.get(), 4.0, 0.5), karto::GridStates_Unknown);  // inside bbox, no ray here
 }
 
+// A polygon reaching past the map edge grows the grid by whole cells instead
+// of being clipped: the remap scan beyond the old edge is drawn, the map frame
+// does not move (base content keeps its world position), and growing up/right
+// leaves the origin alone.
+TEST_F(RemapBboxSMapperTest, PolygonPastMapEdge_GrowsGridAndKeepsMapFrame)
+{
+  addAnchorScans();
+  addScans(0.0, 2.5, 8.0); // base endpoint (8, 2.5), outside the polygon below
+  kt_int32s w0, h0;
+  karto::Vector2<kt_double> off0;
+  ASSERT_TRUE(smapper_.getBaseFootprint(kResolution, w0, h0, off0));
+
+  // 5 m (50 cells) past the left edge and 3 m (30 cells) past the top edge.
+  const double left = off0.GetX() - 5.0;
+  const double top = off0.GetY() + h0 * kResolution + 3.0;
+  ASSERT_TRUE(smapper_.remappingState().setRemapping(
+    {makeRectPolygon(left, -1.0, off0.GetX() + 2.0, top)}));
+  // Remap scan starting 1 m past the old left edge, facing further out.
+  addScans(off0.GetX() - 1.0, 0.0, 2.0, /*heading=*/M_PI);
+
+  kt_int32s w1, h1;
+  karto::Vector2<kt_double> off1;
+  ASSERT_TRUE(smapper_.getBaseFootprint(kResolution, w1, h1, off1));
+  EXPECT_EQ(w1, w0 + 50);
+  EXPECT_EQ(h1, h0 + 31);  // 30 cells past the edge + the cell holding the top vertex
+  EXPECT_NEAR(off1.GetX(), left, 1e-9);
+  EXPECT_DOUBLE_EQ(off1.GetY(), off0.GetY());
+
+  auto grid = std::unique_ptr<karto::OccupancyGrid>(smapper_.getOccupancyGrid(kResolution));
+  ASSERT_NE(grid, nullptr);
+  EXPECT_EQ(grid->GetWidth(), w1);
+  EXPECT_EQ(grid->GetHeight(), h1);
+  EXPECT_EQ(cellAt(grid.get(), off0.GetX() - 3.0, 0.0), karto::GridStates_Occupied); // drawn past the old edge
+  EXPECT_EQ(cellAt(grid.get(), 8.0, 2.5), karto::GridStates_Occupied);               // base map unmoved
+}
+
+// A polygon inside the map leaves the footprint exactly as it was, so remap
+// output still slots into the old PGM pixel-for-pixel.
+TEST_F(RemapBboxSMapperTest, PolygonInsideMap_FootprintUnchanged)
+{
+  addAnchorScans();
+  kt_int32s w0, h0;
+  karto::Vector2<kt_double> off0;
+  ASSERT_TRUE(smapper_.getBaseFootprint(kResolution, w0, h0, off0));
+  enableRemapping();
+
+  kt_int32s w1, h1;
+  karto::Vector2<kt_double> off1;
+  ASSERT_TRUE(smapper_.getBaseFootprint(kResolution, w1, h1, off1));
+  EXPECT_EQ(w1, w0);
+  EXPECT_EQ(h1, h0);
+  EXPECT_DOUBLE_EQ(off1.GetX(), off0.GetX());
+  EXPECT_DOUBLE_EQ(off1.GetY(), off0.GetY());
+}
+
 
 // ═════════════════════════════════════════════════════════════════════════════
 // Suite C — ownership image layering order
